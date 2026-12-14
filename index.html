@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>지뢰 테트리스</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 24px;
+    background: #12141c; color: #e8e8f0;
+    font-family: system-ui, 'Malgun Gothic', sans-serif;
+    display: flex; justify-content: center; align-items: flex-start;
+  }
+  .wrap { display: flex; gap: 20px; }
+  .boardBox { position: relative; }
+  canvas#board {
+    display: block; background: #1b1e2a;
+    border: 2px solid #333a50; border-radius: 6px; cursor: crosshair;
+  }
+  .side { width: 220px; display: flex; flex-direction: column; gap: 12px; }
+  .panel { background: #1b1e2a; border: 1px solid #333a50; border-radius: 8px; padding: 12px; }
+  .panel h3 { margin: 0 0 8px; font-size: 13px; color: #8a90a8; font-weight: 600; letter-spacing: .05em; }
+  .stat { display: flex; justify-content: space-between; font-size: 15px; margin: 4px 0; }
+  .stat b { font-variant-numeric: tabular-nums; }
+  .hearts { font-size: 20px; letter-spacing: 2px; }
+  .help { font-size: 12.5px; line-height: 1.6; color: #b8bdd0; }
+  .help kbd {
+    background: #2a2f42; border: 1px solid #444b66; border-radius: 4px;
+    padding: 0 5px; font-size: 11px; color: #e8e8f0;
+  }
+  #overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+    background: rgba(12,14,20,.86); border-radius: 6px; padding: 24px;
+  }
+  #overlay h1 { margin: 0 0 6px; font-size: 30px; }
+  #overlay p { margin: 6px 0; font-size: 14px; color: #b8bdd0; line-height: 1.6; }
+  #overlay button {
+    margin-top: 16px; padding: 10px 26px; font-size: 16px; font-weight: 700;
+    border: 0; border-radius: 8px; background: #4f7cff; color: #fff; cursor: pointer;
+  }
+  #overlay button:hover { background: #6a90ff; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="boardBox">
+    <canvas id="board"></canvas>
+    <div id="overlay">
+      <h1>💣 지뢰 테트리스</h1>
+      <p>블록 안에 <b>지뢰</b>가 숨어 있습니다.<br>
+         줄이 지워질 때 깃발 없는 지뢰가 있으면 <b>폭발</b>해 목숨을 잃어요.</p>
+      <p>쌓인 블록을 <b>좌클릭</b>해 열면 숫자(주변 지뢰 수)가 나오고,<br>
+         지뢰라고 생각되면 <b>우클릭</b>으로 깃발을 꽂으세요.</p>
+      <p>정확한 깃발 = 보너스, 틀린 깃발 = 감점,<br>지뢰를 직접 클릭 = 목숨 -1</p>
+      <button id="startBtn">시작 (Enter)</button>
+    </div>
+  </div>
+  <div class="side">
+    <div class="panel">
+      <h3>다음 블록</h3>
+      <canvas id="next" width="128" height="80"></canvas>
+    </div>
+    <div class="panel">
+      <div class="stat"><span>점수</span><b id="score">0</b></div>
+      <div class="stat"><span>최고</span><b id="best">0</b></div>
+      <div class="stat"><span>레벨</span><b id="level">1</b></div>
+      <div class="stat"><span>줄</span><b id="lines">0</b></div>
+      <div class="stat"><span>보드 위 지뢰</span><b id="mines">0</b></div>
+      <div class="stat"><span>꽂은 깃발</span><b id="flags">0</b></div>
+      <div class="stat"><span>목숨</span><span class="hearts" id="lives"></span></div>
+    </div>
+    <div class="panel help">
+      <h3>조작법</h3>
+      <kbd>←</kbd> <kbd>→</kbd> 이동<br>
+      <kbd>↓</kbd> 천천히 내리기<br>
+      <kbd>↑</kbd> / <kbd>X</kbd> 회전, <kbd>Z</kbd> 반대 회전<br>
+      <kbd>Space</kbd> 바로 떨어뜨리기<br>
+      <kbd>P</kbd> 일시정지<br>
+      🖱 좌클릭: 블록 열기<br>
+      🖱 우클릭: 깃발 꽂기/뽑기
+    </div>
+  </div>
+</div>
+
+<script>
+const COLS = 10, ROWS = 20, S = 32, MAX_LIVES = 3;
+const cv = document.getElementById('board'), ctx = cv.getContext('2d');
+cv.width = COLS * S; cv.height = ROWS * S;
+const nv = document.getElementById('next'), nctx = nv.getContext('2d');
+const $ = id => document.getElementById(id);
+
+const SHAPES = {
+  I: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+  O: [[1,1],[1,1]],
+  T: [[0,1,0],[1,1,1],[0,0,0]],
+  S: [[0,1,1],[1,1,0],[0,0,0]],
+  Z: [[1,1,0],[0,1,1],[0,0,0]],
+  J: [[1,0,0],[1,1,1],[0,0,0]],
+  L: [[0,0,1],[1,1,1],[0,0,0]],
+};
+const COLORS = { I:'#3cc7e0', O:'#f2c94c', T:'#a66cff', S:'#4cd07d', Z:'#ef5b5b', J:'#4f7cff', L:'#f29a4c' };
+const NUM_COLORS = ['', '#6ea8ff', '#5fd38a', '#ff6b6b', '#c38bff', '#ffb35c', '#4fe0d6', '#ffffff', '#aab0c0'];
+
+let board, piece, nextPiece, bag, score, best, lines, level, lives;
+let dropAcc, running, paused, over, particles, floaters, shake, lastT;
+const store = {
+  get() { try { return +localStorage.getItem('mineTetrisBest') || 0; } catch { return 0; } },
+  set(v) { try { localStorage.setItem('mineTetrisBest', v); } catch {} },
+};
+best = store.get();
+
+function shade(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  let r = (n >> 16) + amt, g = ((n >> 8) & 255) + amt, b = (n & 255) + amt;
+  r = Math.max(0, Math.min(255, r)); g = Math.max(0, Math.min(255, g)); b = Math.max(0, Math.min(255, b));
+  return `rgb(${r},${g},${b})`;
+}
+
+function mineChance() { return Math.min(0.28, 0.14 + (level - 1) * 0.015); }
+function dropInterval() { return Math.max(160, 1000 - (level - 1) * 80); }
+
+function nextType() {
+  if (!bag || !bag.length) {
+    bag = Object.keys(SHAPES);
+    for (let i = bag.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [bag[i], bag[j]] = [bag[j], bag[i]]; }
+  }
+  return bag.pop();
+}
+
+function makePiece(type) {
+  let mines = 0;
+  const m = SHAPES[type].map(row => row.map(v => {
+    if (!v) return 0;
+    let mine = Math.random() < mineChance();
+    if (mine && mines >= 2) mine = false;
+    if (mine) mines++;
+    return { mine };
+  }));
+  return { type, m, x: 0, y: 0 };
+}
+
+function rotate(m, dir) {
+  const N = m.length, res = m.map(r => r.slice());
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++)
+    res[r][c] = dir > 0 ? m[N - 1 - c][r] : m[c][N - 1 - r];
+  return res;
+}
+
+function collide(m, x, y) {
+  for (let r = 0; r < m.length; r++) for (let c = 0; c < m.length; c++) {
+    if (!m[r][c]) continue;
+    const nx = x + c, ny = y + r;
+    if (nx < 0 || nx >= COLS || ny >= ROWS) return true;
+    if (ny >= 0 && board[ny][nx]) return true;
+  }
+  return false;
+}
+
+function spawn() {
+  piece = nextPiece || makePiece(nextType());
+  nextPiece = makePiece(nextType());
+  const N = piece.m.length;
+  piece.x = (COLS - N) >> 1;
+  piece.y = piece.type === 'I' ? -1 : 0;
+  if (collide(piece.m, piece.x, piece.y)) gameOver();
+  drawNext();
+}
+
+function adj(r, c) {
+  let n = 0;
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+    if (!dr && !dc) continue;
+    const rr = r + dr, cc = c + dc;
+    if (rr >= 0 && rr < ROWS && cc >= 0 && cc < COLS && board[rr][cc] && board[rr][cc].mine) n++;
+  }
+  return n;
+}
+
+function cellCenter(r, c) { return { x: c * S + S / 2, y: r * S + S / 2 }; }
+
+function reveal(r, c, byClick) {
+  const cell = board[r] && board[r][c];
+  if (!cell || cell.revealed || cell.flagged) return;
+  if (cell.mine) {
+    if (!byClick) return;
+    cell.revealed = cell.exploded = true;
+    const p = cellCenter(r, c);
+    explode(p.x, p.y);
+    floatText(p.x, p.y, '쾅! 목숨 -1', '#ff6b6b');
+    loseLife(1);
+    return;
+  }
+  // flood fill
+  const stack = [[r, c]];
+  let opened = 0;
+  while (stack.length) {
+    const [rr, cc] = stack.pop();
+    const cl = board[rr] && board[rr][cc];
+    if (!cl || cl.revealed || cl.flagged || cl.mine) continue;
+    cl.revealed = true; opened++;
+    if (adj(rr, cc) === 0) {
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++)
+        if ((dr || dc) && rr + dr >= 0 && rr + dr < ROWS && cc + dc >= 0 && cc + dc < COLS) stack.push([rr + dr, cc + dc]);
+    }
+  }
+  if (byClick && opened) {
+    score += opened * 5;
+    const p = cellCenter(r, c);
+    floatText(p.x, p.y, '+' + opened * 5, '#8fd0ff');
+  }
+}
+
+function toggleFlag(r, c) {
+  const cell = board[r] && board[r][c];
+  if (!cell || cell.revealed) return;
+  cell.flagged = !cell.flagged;
+}
+
+function lock() {
+  const placed = [];
+  for (let r = 0; r < piece.m.length; r++) for (let c = 0; c < piece.m.length; c++) {
+    const b = piece.m[r][c];
+    if (!b) continue;
+    const nx = piece.x + c, ny = piece.y + r;
+    if (ny < 0) { gameOver(); return; }
+    board[ny][nx] = { color: COLORS[piece.type], mine: b.mine, revealed: false, flagged: false, exploded: false };
+    placed.push([ny, nx]);
+  }
+  // 새로 놓인 블록 중 주변 지뢰가 0개인 안전 블록은 자동으로 열림
+  for (const [r, c] of placed) {
+    const cell = board[r][c];
+    if (!cell.mine && adj(r, c) === 0) reveal(r, c, false);
+  }
+  clearLines();
+  spawn();
+}
+
+function clearLines() {
+  const full = [];
+  for (let r = 0; r < ROWS; r++) if (board[r].every(Boolean)) full.push(r);
+  if (!full.length) return;
+
+  let booms = 0, good = 0, bad = 0;
+  for (const r of full) for (let c = 0; c < COLS; c++) {
+    const cell = board[r][c], p = cellCenter(r, c);
+    if (cell.mine && !cell.flagged && !cell.exploded) { booms++; explode(p.x, p.y); }
+    else if (cell.mine && cell.flagged) { good++; sparkle(p.x, p.y, '#5fd38a'); }
+    else if (!cell.mine && cell.flagged) { bad++; sparkle(p.x, p.y, '#ffb35c'); }
+    else sparkle(p.x, p.y, cell.color);
+  }
+
+  const n = full.length;
+  const base = [0, 100, 300, 500, 800][n] * level;
+  const gain = base + good * 150 * level - bad * 50;
+  score = Math.max(0, score + gain);
+  const midY = full[0] * S + S / 2;
+  floatText(cv.width / 2, midY, `${n}줄! +${base}`, '#ffffff');
+  if (good) floatText(cv.width / 2, midY + 22, `지뢰 해체 ${good}개 +${good * 150 * level}`, '#5fd38a');
+  if (bad) floatText(cv.width / 2, midY + 44, `틀린 깃발 ${bad}개 -${bad * 50}`, '#ffb35c');
+  if (booms) floatText(cv.width / 2, midY - 22, `폭발 ${booms}개! 목숨 -${booms}`, '#ff6b6b');
+
+  for (const r of full) { board.splice(r, 1); board.unshift(Array(COLS).fill(null)); }
+  lines += n;
+  level = 1 + Math.floor(lines / 10);
+  if (booms) loseLife(booms);
+}
+
+function loseLife(n) {
+  lives -= n;
+  shake = 12;
+  if (lives <= 0) { lives = 0; gameOver(); }
+}
+
+function explode(x, y) {
+  for (let i = 0; i < 26; i++) {
+    const a = Math.random() * Math.PI * 2, s = 1 + Math.random() * 5;
+    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1, color: Math.random() < .5 ? '#ff6b3d' : '#ffd24c', size: 3 + Math.random() * 4 });
+  }
+}
+function sparkle(x, y, color) {
+  for (let i = 0; i < 6; i++) {
+    const a = Math.random() * Math.PI * 2, s = .5 + Math.random() * 2.5;
+    particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: .8, color, size: 2 + Math.random() * 3 });
+  }
+}
+function floatText(x, y, text, color) { floaters.push({ x, y, text, color, life: 1.4 }); }
+
+function move(dx) { if (!collide(piece.m, piece.x + dx, piece.y)) piece.x += dx; }
+function softDrop() {
+  if (!collide(piece.m, piece.x, piece.y + 1)) { piece.y++; score += 1; }
+  else lock();
+  dropAcc = 0;
+}
+function hardDrop() {
+  let d = 0;
+  while (!collide(piece.m, piece.x, piece.y + 1)) { piece.y++; d++; }
+  score += d * 2;
+  lock();
+  dropAcc = 0;
+}
+function rot(dir) {
+  const m = rotate(piece.m, dir);
+  for (const k of [0, -1, 1, -2, 2]) {
+    if (!collide(m, piece.x + k, piece.y)) { piece.m = m; piece.x += k; return; }
+  }
+}
+
+function ghostY() {
+  let y = piece.y;
+  while (!collide(piece.m, piece.x, y + 1)) y++;
+  return y;
+}
+
+// ---------- 그리기 ----------
+function drawBlock(c, x, y, color, size = S) {
+  c.fillStyle = color; c.fillRect(x, y, size, size);
+  c.fillStyle = shade(color.startsWith('#') ? color : '#888888', 45);
+  c.fillRect(x, y, size, 4); c.fillRect(x, y, 4, size);
+  c.fillStyle = shade(color.startsWith('#') ? color : '#888888', -55);
+  c.fillRect(x, y + size - 4, size, 4); c.fillRect(x + size - 4, y, 4, size);
+  c.strokeStyle = 'rgba(0,0,0,.35)'; c.strokeRect(x + .5, y + .5, size - 1, size - 1);
+}
+
+function drawMine(x, y) {
+  const cx = x + S / 2, cy = y + S / 2;
+  ctx.strokeStyle = '#111'; ctx.lineWidth = 2;
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 4;
+    ctx.beginPath(); ctx.moveTo(cx - Math.cos(a) * 11, cy - Math.sin(a) * 11); ctx.lineTo(cx + Math.cos(a) * 11, cy + Math.sin(a) * 11); ctx.stroke();
+  }
+  ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(cx, cy, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx - 3, cy - 3, 2.2, 0, Math.PI * 2); ctx.fill();
+  ctx.lineWidth = 1;
+}
+
+function drawFlag(x, y) {
+  ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(x + 4, y + 4, S - 8, S - 8);
+  ctx.fillStyle = '#eee'; ctx.fillRect(x + 13, y + 7, 2.5, 18);
+  ctx.fillRect(x + 9, y + 24, 11, 2.5);
+  ctx.fillStyle = '#ff3b3b';
+  ctx.beginPath(); ctx.moveTo(x + 15.5, y + 7); ctx.lineTo(x + 25, y + 12); ctx.lineTo(x + 15.5, y + 17); ctx.fill();
+}
+
+function draw() {
+  ctx.save();
+  if (shake > 0) ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
+  ctx.fillStyle = '#1b1e2a'; ctx.fillRect(-20, -20, cv.width + 40, cv.height + 40);
+  ctx.strokeStyle = 'rgba(255,255,255,.04)';
+  for (let c = 1; c < COLS; c++) { ctx.beginPath(); ctx.moveTo(c * S + .5, 0); ctx.lineTo(c * S + .5, cv.height); ctx.stroke(); }
+  for (let r = 1; r < ROWS; r++) { ctx.beginPath(); ctx.moveTo(0, r * S + .5); ctx.lineTo(cv.width, r * S + .5); ctx.stroke(); }
+
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const cell = board[r][c];
+    if (!cell) continue;
+    const x = c * S, y = r * S;
+    if (cell.exploded) {
+      ctx.fillStyle = '#7a1f1f'; ctx.fillRect(x, y, S, S);
+      ctx.strokeStyle = '#ff6b6b'; ctx.strokeRect(x + .5, y + .5, S - 1, S - 1);
+      drawMine(x, y);
+    } else if (cell.revealed) {
+      ctx.fillStyle = '#272c3d'; ctx.fillRect(x, y, S, S);
+      ctx.fillStyle = cell.color; ctx.globalAlpha = .18; ctx.fillRect(x, y, S, S); ctx.globalAlpha = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.strokeRect(x + .5, y + .5, S - 1, S - 1);
+      const n = adj(r, c);
+      if (n) { ctx.fillStyle = NUM_COLORS[n]; ctx.font = 'bold 18px system-ui'; ctx.fillText(n, x + S / 2, y + S / 2 + 1); }
+    } else {
+      drawBlock(ctx, x, y, cell.color);
+      if (cell.flagged) drawFlag(x, y);
+    }
+  }
+
+  if (piece && running && !over) {
+    const gy = ghostY();
+    ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.setLineDash([4, 3]);
+    for (let r = 0; r < piece.m.length; r++) for (let c = 0; c < piece.m.length; c++)
+      if (piece.m[r][c] && gy + r >= 0) ctx.strokeRect((piece.x + c) * S + 2.5, (gy + r) * S + 2.5, S - 5, S - 5);
+    ctx.setLineDash([]);
+    for (let r = 0; r < piece.m.length; r++) for (let c = 0; c < piece.m.length; c++)
+      if (piece.m[r][c] && piece.y + r >= 0) drawBlock(ctx, (piece.x + c) * S, (piece.y + r) * S, COLORS[piece.type]);
+  }
+
+  for (const p of particles) {
+    ctx.globalAlpha = Math.max(0, p.life); ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+  }
+  ctx.globalAlpha = 1;
+  ctx.font = 'bold 16px system-ui';
+  for (const f of floaters) {
+    ctx.globalAlpha = Math.min(1, f.life);
+    ctx.fillStyle = '#000'; ctx.fillText(f.text, f.x + 1, f.y + 1);
+    ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, f.y);
+  }
+  ctx.globalAlpha = 1;
+
+  if (paused && !over) {
+    ctx.fillStyle = 'rgba(10,12,18,.7)'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 28px system-ui'; ctx.fillText('일시정지', cv.width / 2, cv.height / 2);
+    ctx.font = '14px system-ui'; ctx.fillStyle = '#b8bdd0'; ctx.fillText('P를 눌러 계속', cv.width / 2, cv.height / 2 + 30);
+  }
+  ctx.restore();
+}
+
+function drawNext() {
+  nctx.clearRect(0, 0, nv.width, nv.height);
+  if (!nextPiece) return;
+  const m = nextPiece.m, sz = 22;
+  let minR = 9, maxR = -1, minC = 9, maxC = -1;
+  m.forEach((row, r) => row.forEach((v, c) => { if (v) { minR = Math.min(minR, r); maxR = Math.max(maxR, r); minC = Math.min(minC, c); maxC = Math.max(maxC, c); } }));
+  const w = (maxC - minC + 1) * sz, h = (maxR - minR + 1) * sz;
+  const ox = (nv.width - w) / 2, oy = (nv.height - h) / 2;
+  m.forEach((row, r) => row.forEach((v, c) => { if (v) drawBlock(nctx, ox + (c - minC) * sz, oy + (r - minR) * sz, COLORS[nextPiece.type], sz); }));
+}
+
+function updateHUD() {
+  $('score').textContent = score;
+  if (score > best) { best = score; store.set(best); }
+  $('best').textContent = best;
+  $('level').textContent = level;
+  $('lines').textContent = lines;
+  let m = 0, f = 0;
+  for (const row of board) for (const cell of row) if (cell) { if (cell.mine && !cell.exploded) m++; if (cell.flagged) f++; }
+  $('mines').textContent = m;
+  $('flags').textContent = f;
+  $('lives').textContent = '❤️'.repeat(lives) + '🖤'.repeat(MAX_LIVES - lives);
+}
+
+// ---------- 루프 ----------
+function loop(t) {
+  const dt = Math.min(50, t - (lastT || t)); lastT = t;
+  if (running && !paused && !over) {
+    dropAcc += dt;
+    if (dropAcc >= dropInterval()) {
+      dropAcc = 0;
+      if (!collide(piece.m, piece.x, piece.y + 1)) piece.y++; else lock();
+    }
+  }
+  for (const p of particles) { p.x += p.vx; p.y += p.vy; p.vy += .15; p.life -= dt / 900; }
+  particles = particles.filter(p => p.life > 0);
+  for (const f of floaters) { f.y -= dt * .03; f.life -= dt / 1000; }
+  floaters = floaters.filter(f => f.life > 0);
+  if (shake > 0) shake = Math.max(0, shake - dt * .04);
+  draw();
+  updateHUD();
+  requestAnimationFrame(loop);
+}
+
+function reset() {
+  board = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+  bag = []; nextPiece = null;
+  score = 0; lines = 0; level = 1; lives = MAX_LIVES;
+  dropAcc = 0; paused = false; over = false;
+  particles = []; floaters = []; shake = 0;
+}
+
+function start() {
+  reset();
+  running = true;
+  spawn();
+  $('overlay').classList.add('hidden');
+}
+
+function gameOver() {
+  if (over) return;
+  over = true;
+  const ov = $('overlay');
+  ov.innerHTML = `<h1>게임 오버</h1>
+    <p>점수 <b style="font-size:22px;color:#fff">${score}</b></p>
+    <p>${lines}줄 · 레벨 ${level}${score >= best && score > 0 ? '<br>🏆 최고 기록!' : ''}</p>
+    <button id="startBtn">다시 하기 (Enter)</button>`;
+  ov.classList.remove('hidden');
+  $('startBtn').onclick = start;
+}
+
+// ---------- 입력 ----------
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (!running || over)) { start(); return; }
+  if (!running || over) return;
+  if (e.key === 'p' || e.key === 'P') { paused = !paused; return; }
+  if (paused) return;
+  switch (e.key) {
+    case 'ArrowLeft': move(-1); break;
+    case 'ArrowRight': move(1); break;
+    case 'ArrowDown': softDrop(); break;
+    case 'ArrowUp': case 'x': case 'X': rot(1); break;
+    case 'z': case 'Z': rot(-1); break;
+    case ' ': hardDrop(); break;
+    default: return;
+  }
+  e.preventDefault();
+});
+
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('mousedown', e => {
+  if (!running || paused || over) return;
+  const rect = cv.getBoundingClientRect();
+  const c = Math.floor((e.clientX - rect.left) * (cv.width / rect.width) / S);
+  const r = Math.floor((e.clientY - rect.top) * (cv.height / rect.height) / S);
+  if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+  if (e.button === 0) reveal(r, c, true);
+  else if (e.button === 2) toggleFlag(r, c);
+});
+window.addEventListener('blur', () => { if (running && !over) paused = true; });
+
+$('startBtn').onclick = start;
+reset();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
